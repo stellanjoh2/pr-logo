@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Pane } from 'tweakpane';
 import defaultSvg from '../pr02.svg?raw';
 import {
@@ -16,6 +17,7 @@ import {
   updateWireframeLineWidths,
   updateVertexDotSizes,
   applyLogoLayerDepth,
+  applyWhiteExtrusion,
   getWireGlowScale,
   getWireEmissiveStrength,
   DEFAULT_WIREFRAME_COLOR,
@@ -56,6 +58,9 @@ const DEFAULT_PARAMS = {
   hoverFadeIn: 0.08,
   hoverFadeOut: 0.6,
   hoverStyle: 'digital',
+  solidFade: 'soft',
+  cameraMode: 'locked',
+  autoGimbal: false,
   colorMode: 'override',
   overrideColor: DEFAULT_CONSTRUCTION_COLOR,
   wireframeColor: DEFAULT_WIREFRAME_COLOR,
@@ -70,9 +75,12 @@ const DEFAULT_PARAMS = {
   layerWireframe: true,
   layerColored: true,
   layerWhite: true,
+  extrudePieces: false,
+  extrudeDepth: 0.5,
   background: '#000000',
   emissiveStrength: 5,
   solidBrightness: 0.7,
+  sceneBrightness: 1,
   bloom: true,
   bloomIntensity: 0.15,
   fxaa: true,
@@ -110,11 +118,13 @@ const EMBED_NUMBER_KEYS = [
   'hoverDepth',
   'logoDepth',
   'logoScale',
+  'extrudeDepth',
   'bloomIntensity',
   'dotPixelSize',
   'wireframeLineWidth',
   'emissiveStrength',
   'solidBrightness',
+  'sceneBrightness',
 ];
 
 const EMBED_COLOR_KEYS = [
@@ -142,8 +152,14 @@ for (const key of EMBED_COLOR_KEYS) applyUrlColor(key);
   if (style === 'smooth' || style === 'digital' || style === 'hard') {
     params.hoverStyle = style;
   }
+  const solidFade = urlParams.get('solidFade');
+  if (solidFade === 'soft' || solidFade === 'static') params.solidFade = solidFade;
+  const cameraMode = urlParams.get('cameraMode');
+  if (cameraMode === 'locked' || cameraMode === 'free') params.cameraMode = cameraMode;
+  if (urlParams.has('autoGimbal')) params.autoGimbal = urlFlag('autoGimbal');
   if (urlParams.has('bloom')) params.bloom = urlFlag('bloom');
   if (urlParams.has('fxaa')) params.fxaa = urlFlag('fxaa');
+  if (urlParams.has('extrudePieces')) params.extrudePieces = urlFlag('extrudePieces');
   if (params.constructionColor) params.overrideColor = params.constructionColor;
 }
 
@@ -156,6 +172,8 @@ const LOGO_VERTICAL_FILL = 0.9;
 const CAMERA_FOV = 35;
 const BLOOM_THRESHOLD = 0.82;
 const DIGITAL_THRESHOLD = 0.5;
+const FREE_ZOOM_MIN = 0.4;
+const FREE_ZOOM_MAX = 4;
 const VISIBLE_EPSILON = 0.002;
 /** Idle dots are half the base size; peak hover is 25% above base. */
 const DOT_SIZE_IDLE = 0.5;
@@ -206,6 +224,70 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.domElement.style.touchAction = 'none';
 document.body.appendChild(renderer.domElement);
 
+const orbitControls = new OrbitControls(camera, renderer.domElement);
+orbitControls.enableDamping = true;
+orbitControls.dampingFactor = 0.08;
+orbitControls.zoomSpeed = 0.6;
+orbitControls.enabled = params.cameraMode === 'free';
+orbitControls.addEventListener('change', () => {
+  if (params.cameraMode === 'free') refreshVertexDotSizes();
+});
+
+/** Slow two-axis sway; periods are coprime-ish so the path doesn't visibly loop. */
+const GIMBAL_YAW = THREE.MathUtils.degToRad(20);
+const GIMBAL_PITCH = THREE.MathUtils.degToRad(9);
+const GIMBAL_YAW_PERIOD = 17;
+const GIMBAL_PITCH_PERIOD = 11;
+const GIMBAL_EASE = 1.2;
+
+const gimbal = {
+  amount: 0,
+  time: 0,
+  base: new THREE.Spherical(1, Math.PI / 2, 0),
+  sway: { theta: 0, phi: 0 },
+};
+
+function updateGimbal(dt) {
+  const target = params.autoGimbal ? 1 : 0;
+  gimbal.amount += (target - gimbal.amount) * (1 - Math.exp(-dt / GIMBAL_EASE));
+  if (target === 0 && gimbal.amount < 1e-3) gimbal.amount = 0;
+  if (gimbal.amount === 0) {
+    gimbal.time = 0;
+    gimbal.sway.theta = 0;
+    gimbal.sway.phi = 0;
+    return;
+  }
+
+  gimbal.time += dt;
+  if (params.cameraMode === 'locked') {
+    gimbal.base.theta = 0;
+    gimbal.base.phi = Math.PI / 2;
+  } else {
+    // Sway around wherever orbit/zoom/damping left the camera this frame.
+    gimbal.base.setFromVector3(camera.position.clone().sub(orbitControls.target));
+    gimbal.base.theta -= gimbal.sway.theta;
+    gimbal.base.phi -= gimbal.sway.phi;
+  }
+  gimbal.sway.theta =
+    gimbal.amount * GIMBAL_YAW * Math.sin((gimbal.time * Math.PI * 2) / GIMBAL_YAW_PERIOD);
+  gimbal.sway.phi =
+    gimbal.amount * GIMBAL_PITCH * Math.sin((gimbal.time * Math.PI * 2) / GIMBAL_PITCH_PERIOD);
+
+  const radius = camera.position.distanceTo(orbitControls.target);
+  const view = new THREE.Spherical(
+    radius,
+    THREE.MathUtils.clamp(gimbal.base.phi + gimbal.sway.phi, 0.01, Math.PI - 0.01),
+    gimbal.base.theta + gimbal.sway.theta,
+  );
+  camera.position.setFromSpherical(view).add(orbitControls.target);
+  camera.lookAt(orbitControls.target);
+}
+
+function toggleAutoGimbal() {
+  params.autoGimbal = !params.autoGimbal;
+  pane?.refresh();
+}
+
 function resolveBackgroundColor() {
   return new THREE.Color(params.background);
 }
@@ -237,6 +319,29 @@ const bloomPass = new UnrealBloomPass(
   BLOOM_THRESHOLD,
 );
 composer.addPass(bloomPass);
+const brightnessPass = new ShaderPass({
+  uniforms: {
+    tDiffuse: { value: null },
+    brightness: { value: 1 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float brightness;
+    varying vec2 vUv;
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      gl_FragColor = vec4(texel.rgb * brightness, texel.a);
+    }
+  `,
+});
+composer.addPass(brightnessPass);
 const aberrationPass = new ShaderPass(AberrationShader);
 aberrationPass.uniforms.aspectRatio.value =
   window.innerHeight > 0 ? window.innerWidth / window.innerHeight : 1;
@@ -277,7 +382,10 @@ let logoLayers = {
   whiteLayer: null,
 };
 let logoSize = new THREE.Vector2(1, 1);
+let homeCameraZ = 0;
 let pane = null;
+let extrudeDepthBinding = null;
+let resetViewButton = null;
 let uiVisible = false;
 let lineWidthScale = 1;
 let renderSizeOverride = false;
@@ -388,28 +496,68 @@ function frameCameraToLogo() {
   const fill = THREE.MathUtils.clamp(params.logoScale, LOGO_SCALE_MIN, LOGO_SCALE_MAX);
   const widthDistance = logoSize.x / (fill * 2 * tanHalfFov * aspect);
   const heightDistance = logoSize.y / (LOGO_VERTICAL_FILL * 2 * tanHalfFov);
-  // Fit the resting solid plane; the hover bulge is allowed to swell past this.
-  const frontZ = Math.max(0, params.logoDepth) * 2;
+  // Fit the resting solid cap; the hover bulge is allowed to swell past this.
+  const frontZ = Math.max(0, params.logoDepth) * 2 + whiteExtrudeDepth();
+  const nextHomeZ = frontZ + Math.max(widthDistance, heightDistance);
 
-  camera.position.set(0, 0, frontZ + Math.max(widthDistance, heightDistance));
-  camera.lookAt(0, 0, 0);
+  if (params.cameraMode === 'free' && homeCameraZ > 0) {
+    // Keep the user's orbit angle and zoom; only rescale for the new framing.
+    const offset = camera.position.clone().sub(orbitControls.target);
+    camera.position.copy(orbitControls.target).addScaledVector(offset, nextHomeZ / homeCameraZ);
+    orbitControls.update();
+  } else {
+    orbitControls.target.set(0, 0, 0);
+    camera.position.set(0, 0, nextHomeZ);
+    camera.lookAt(0, 0, 0);
+  }
+  homeCameraZ = nextHomeZ;
+  // Zoom range scales with the framing so the logo can't be dollied through or lost.
+  orbitControls.minDistance = homeCameraZ * FREE_ZOOM_MIN;
+  orbitControls.maxDistance = homeCameraZ * FREE_ZOOM_MAX;
   applyHoleLayerAlignment();
+}
+
+function applyCameraMode() {
+  const free = params.cameraMode === 'free';
+  orbitControls.enabled = free;
+  if (!free) frameCameraToLogo();
+}
+
+function resetCameraView() {
+  orbitControls.target.set(0, 0, 0);
+  camera.position.set(0, 0, homeCameraZ);
+  camera.lookAt(0, 0, 0);
+  orbitControls.update();
+  refreshVertexDotSizes();
+}
+
+function whiteExtrudeDepth() {
+  return params.extrudePieces ? Math.max(0, params.extrudeDepth) : 0;
 }
 
 /**
  * Hover peels one triangle at a time, so every back layer must sit exactly
- * behind the white from the camera's view. Scaling each layer by its distance
+ * behind the white cap from the camera's view. Scaling each layer by its distance
  * ratio cancels the perspective parallax between the stacked planes.
  */
 function applyHoleLayerAlignment() {
   const { wireLayer, dotsLayer, coloredLayer, whiteLayer } = logoLayers;
   if (!whiteLayer) return;
-  const frontDistance = camera.position.z - whiteLayer.position.z;
-  for (const group of [wireLayer, dotsLayer, coloredLayer, whiteLayer]) {
+  whiteLayer.scale.set(1, 1, 1);
+  // Aligned for the locked framing, so free orbiting reveals the real layer stack.
+  const frontDistance = homeCameraZ - (whiteLayer.position.z + whiteExtrudeDepth());
+  for (const group of [wireLayer, dotsLayer, coloredLayer]) {
     if (!group) continue;
-    const k = frontDistance > 0 ? (camera.position.z - group.position.z) / frontDistance : 1;
+    const k = frontDistance > 0 ? (homeCameraZ - group.position.z) / frontDistance : 1;
     group.scale.set(k, k, 1);
   }
+}
+
+function applyExtrusion() {
+  if (triangles.length === 0) return;
+  applyWhiteExtrusion(triangles, whiteExtrudeDepth());
+  frameCameraToLogo();
+  refreshVertexDotSizes();
 }
 
 const COLOR_BINDING_OPTS = {
@@ -475,6 +623,7 @@ function applyCurrentLayerAppearance() {
   applyEmissiveStrength(triangles, params.emissiveStrength, getLayerColorOptions());
   applyMutedLayers();
   applyWireframeLineWidths();
+  applyWhiteExtrusion(triangles, whiteExtrudeDepth());
   applyLogoDepth();
   refreshVertexDotSizes();
   applyLayerVisibility();
@@ -551,7 +700,11 @@ function easeToward(current, target, dt) {
  */
 function layerOpacity(tri, key, value) {
   const { hover } = tri;
-  if (key === 'white') return 1 - value;
+  if (key === 'white') {
+    // Static keeps the solid opaque and pops it off mid-peel instead of alpha fading.
+    if (params.solidFade === 'static') return value >= DIGITAL_THRESHOLD ? 0 : 1;
+    return 1 - value;
+  }
   if (key === 'colored') return hover.white * (1 - value);
   if (key === 'wire') return hover.colored * (1 - value);
   return hover.colored;
@@ -597,7 +750,8 @@ function updatePointerHits() {
   for (const { key } of HOVER_LAYERS) {
     const group = getLayerGroup(key);
     if (!group) continue;
-    hoverPlane.constant = -group.getWorldPosition(layerHits[key]).z;
+    const capOffset = key === 'white' ? whiteExtrudeDepth() * logoHolder.scale.z : 0;
+    hoverPlane.constant = -(group.getWorldPosition(layerHits[key]).z + capOffset);
     layerHitValid[key] = raycaster.ray.intersectPlane(hoverPlane, layerHits[key]) !== null;
   }
 }
@@ -779,8 +933,12 @@ function buildEmbedUrl({ transparent = false } = {}) {
   }
   url.searchParams.set('hoverMode', params.hoverMode);
   url.searchParams.set('hoverStyle', params.hoverStyle);
+  url.searchParams.set('solidFade', params.solidFade);
+  url.searchParams.set('cameraMode', params.cameraMode);
+  url.searchParams.set('autoGimbal', params.autoGimbal ? '1' : '0');
   url.searchParams.set('bloom', params.bloom ? '1' : '0');
   url.searchParams.set('fxaa', params.fxaa ? '1' : '0');
+  url.searchParams.set('extrudePieces', params.extrudePieces ? '1' : '0');
 
   return url.href;
 }
@@ -804,7 +962,16 @@ function setRecordStatus(message = '', visible = false) {
 }
 
 function usesPostProcessing() {
-  return params.bloom || isChromaticAberrationActive(params.aberration) || params.fxaa;
+  return (
+    params.bloom ||
+    isChromaticAberrationActive(params.aberration) ||
+    params.fxaa ||
+    sceneBrightnessActive()
+  );
+}
+
+function sceneBrightnessActive() {
+  return Math.abs(params.sceneBrightness - 1) > 1e-3;
 }
 
 function syncPostProcessingOutputs() {
@@ -816,6 +983,9 @@ function syncPostProcessingOutputs() {
   bloomPass.strength = params.bloomIntensity;
   bloomPass.threshold = BLOOM_THRESHOLD;
   fxaaPass.enabled = fxaaOn;
+  brightnessPass.enabled = sceneBrightnessActive();
+  brightnessPass.uniforms.brightness.value = params.sceneBrightness;
+  brightnessPass.renderToScreen = false;
 
   // Earlier passes feed the chain; OutputPass owns the screen so linear → sRGB
   // is applied (without it, mid-gray backgrounds look nearly black).
@@ -905,9 +1075,20 @@ function resetAllSettings() {
 
   applyBackground();
   updateAberrationPass();
+  applyCameraMode();
   applyCurrentLayerAppearance();
   resetHoverState();
   pane?.refresh();
+  syncExtrudeControls();
+  syncCameraControls();
+}
+
+function syncExtrudeControls() {
+  if (extrudeDepthBinding) extrudeDepthBinding.hidden = !params.extrudePieces;
+}
+
+function syncCameraControls() {
+  if (resetViewButton) resetViewButton.hidden = params.cameraMode !== 'free';
 }
 
 async function copySettings() {
@@ -967,6 +1148,22 @@ function setupControls() {
   const uiOpen = !embedMode && consumeUiOpenFlag();
   setUiVisible(uiOpen);
   mountUiLegend(uiOpen);
+
+  const cameraFolder = pane.addFolder({ title: 'Camera', expanded: true });
+  cameraFolder
+    .addBinding(params, 'cameraMode', {
+      label: 'Mode',
+      options: { Locked: 'locked', Free: 'free' },
+    })
+    .on('change', () => {
+      applyCameraMode();
+      syncCameraControls();
+    });
+  cameraFolder.addBinding(params, 'autoGimbal', { label: 'Auto gimbal (Space)' });
+  resetViewButton = cameraFolder
+    .addButton({ title: 'Reset view' })
+    .on('click', () => resetCameraView());
+  syncCameraControls();
 
   const hoverFolder = pane.addFolder({ title: 'Hover', expanded: true });
   hoverFolder
@@ -1032,6 +1229,12 @@ function setupControls() {
       options: { Smooth: 'smooth', Digital: 'digital', Hard: 'hard' },
     })
     .on('change', () => invalidateHoverShown());
+  hoverFolder
+    .addBinding(params, 'solidFade', {
+      label: 'Solid fade',
+      options: { Soft: 'soft', 'Static (polygonal)': 'static' },
+    })
+    .on('change', () => invalidateHoverShown());
 
   const layersFolder = pane.addFolder({ title: 'Layers', expanded: true });
   layersFolder
@@ -1068,6 +1271,21 @@ function setupControls() {
   layersFolder
     .addBinding(params, 'layerWhite', { label: 'Show solid' })
     .on('change', () => applyLayerVisibility());
+  layersFolder
+    .addBinding(params, 'extrudePieces', { label: 'Extrude pieces' })
+    .on('change', () => {
+      syncExtrudeControls();
+      applyExtrusion();
+    });
+  extrudeDepthBinding = layersFolder
+    .addBinding(params, 'extrudeDepth', {
+      label: 'Extrude depth',
+      min: 0,
+      max: 3,
+      step: 0.01,
+    })
+    .on('change', () => applyExtrusion());
+  syncExtrudeControls();
   layersFolder
     .addBinding(params, 'wireframeColor', { label: 'Wireframe', ...COLOR_BINDING_OPTS })
     .on('change', () => applyCurrentLayerAppearance());
@@ -1133,6 +1351,14 @@ function setupControls() {
   lookFolder
     .addBinding(params, 'solidBrightness', { label: 'Solid brightness', min: 0, max: 1, step: 0.01 })
     .on('change', () => applyMutedLayers());
+  lookFolder
+    .addBinding(params, 'sceneBrightness', {
+      label: 'Scene brightness',
+      min: 0.5,
+      max: 2,
+      step: 0.01,
+    })
+    .on('change', () => syncPostProcessingOutputs());
 
   lookFolder
     .addBinding(params, 'bloom', { label: 'Unreal bloom' })
@@ -1245,11 +1471,17 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     toggleUi();
   }
+  if (event.code === 'Space' && !event.repeat) {
+    event.preventDefault();
+    toggleAutoGimbal();
+  }
 });
 
 function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), 0.05);
+  if (orbitControls.enabled) orbitControls.update();
+  updateGimbal(delta);
   updateHover(delta);
   renderFrame();
 }

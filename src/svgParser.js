@@ -227,6 +227,7 @@ export function parseSvgTriangles(svgText) {
       wireHomePosition: wireChip.position.clone(),
       dotHomePosition: dotChip.position.clone(),
       whiteHomePosition: whiteChip.position.clone(),
+      whiteLocalVerts: localVerts.map((v) => v.clone()),
     });
   }
 
@@ -288,7 +289,7 @@ export function setFaceOpacity(material, opacity) {
   material.opacity = opacity;
   // Transparent/invisible faces must not write depth or they punch holes in
   // wireframe/dots sitting on the plane behind (classic alpha sorting artifact).
-  material.depthWrite = opaque;
+  material.depthWrite = opaque || !!material.userData.depthWriteWhenTransparent;
 
   if (material.userData.solidWhenOpaque) {
     if (material.transparent !== !opaque) {
@@ -380,6 +381,66 @@ function createFlatTriangleGeometry(verts) {
 
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setIndex([0, 1, 2]);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Light direction (screen space) used to shade extruded side walls on the unlit solid layer. */
+const EXTRUDE_LIGHT_DIR = new THREE.Vector2(-0.45, 0.9).normalize();
+const EXTRUDE_WALL_SHADE_MIN = 0.3;
+const EXTRUDE_WALL_SHADE_MAX = 0.75;
+
+/**
+ * Rebuild each white chip as a prism whose cap sits `depth` toward the camera.
+ * Walls carry darker vertex colors so the depth reads on the unlit material.
+ */
+export function applyWhiteExtrusion(triangles, depth = 0) {
+  const d = Math.max(0, depth);
+  triangles.forEach((tri) => {
+    const mesh = tri.whiteFaceMesh;
+    mesh.geometry.dispose();
+    mesh.geometry = createExtrudedTriangleGeometry(tri.whiteLocalVerts, d);
+    // A fading prism must still occlude its own walls (cap is drawn first), and the
+    // white layer renders after the back layers, so its depth can't punch holes in them.
+    mesh.material.userData.depthWriteWhenTransparent = d > 0;
+    setFaceOpacity(mesh.material, mesh.material.opacity);
+    if (!mesh.material.vertexColors) {
+      mesh.material.vertexColors = true;
+      mesh.material.needsUpdate = true;
+    }
+  });
+}
+
+function createExtrudedTriangleGeometry(verts, depth) {
+  const positions = [];
+  const colors = [];
+  const push = (v, z, shade) => {
+    positions.push(v.x, v.y, z);
+    colors.push(shade, shade, shade);
+  };
+
+  verts.forEach((v) => push(v, depth, 1));
+
+  if (depth > 0) {
+    // Verts are CCW from the camera, so (dy, -dx) is each edge's outward normal.
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % verts.length];
+      const normal = new THREE.Vector2(b.y - a.y, a.x - b.x).normalize();
+      const t = normal.dot(EXTRUDE_LIGHT_DIR) * 0.5 + 0.5;
+      const shade = THREE.MathUtils.lerp(EXTRUDE_WALL_SHADE_MIN, EXTRUDE_WALL_SHADE_MAX, t);
+      push(a, 0, shade);
+      push(b, 0, shade);
+      push(b, depth, shade);
+      push(a, 0, shade);
+      push(b, depth, shade);
+      push(a, depth, shade);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
   return geometry;
 }
