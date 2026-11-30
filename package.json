@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --open",
     "dev:hover": "vite --open /hover.html",
-    "build": "vite build && PAGE=hover vite build",
+    "dev:logo": "vite --open /logo.html",
+    "build": "vite build && PAGE=logo vite build && PAGE=hover vite build",
     "preview": "vite preview"
   },
   "dependencies": {
