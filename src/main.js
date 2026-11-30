@@ -119,7 +119,7 @@ const DEFAULT_PARAMS = {
   orbitControls: true,
   background: '#000000',
   emissiveStrength: 0.4,
-  bloom: true,
+  bloom: false,
   bloomIntensity: 0.65,
   fxaa: true,
   cameraMode: 'cinematic',
