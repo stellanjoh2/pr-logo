@@ -59,21 +59,25 @@ export function parseSvgTriangles(svgText) {
   const maxDim = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
   const scale = 10 / maxDim;
 
+  // three.js sorts by the innermost Group's renderOrder, so every per-triangle chip
+  // group must carry its layer's order too, or layers interleave by triangle index.
+  const LAYER_ORDER = { wire: 0, dots: 1, colored: 2, white: 3 };
+
   const wireframeLayer = new THREE.Group();
   wireframeLayer.name = 'wireframeLayer';
-  wireframeLayer.renderOrder = 0;
+  wireframeLayer.renderOrder = LAYER_ORDER.wire;
 
   const dotsLayer = new THREE.Group();
   dotsLayer.name = 'vertexDotsLayer';
-  dotsLayer.renderOrder = 1;
+  dotsLayer.renderOrder = LAYER_ORDER.dots;
 
   const coloredGroup = new THREE.Group();
   coloredGroup.name = 'coloredLayer';
-  coloredGroup.renderOrder = 2;
+  coloredGroup.renderOrder = LAYER_ORDER.colored;
 
   const whiteLayer = new THREE.Group();
   whiteLayer.name = 'whiteLayer';
-  whiteLayer.renderOrder = 3;
+  whiteLayer.renderOrder = LAYER_ORDER.white;
 
   applyLogoLayerDepth(
     {
@@ -137,6 +141,7 @@ export function parseSvgTriangles(svgText) {
     wireFaceMesh.frustumCulled = false;
     wireFaceMesh.renderOrder = raw.index;
     const wireChip = new THREE.Group();
+    wireChip.renderOrder = LAYER_ORDER.wire;
     wireChip.frustumCulled = false;
     wireChip.add(wireFaceMesh);
     wireChip.position.copy(centroid3);
@@ -144,6 +149,7 @@ export function parseSvgTriangles(svgText) {
     wireframeLayer.add(wireChip);
 
     const dotChip = new THREE.Group();
+    dotChip.renderOrder = LAYER_ORDER.dots;
     dotChip.frustumCulled = false;
     const dotFaceMeshes = [];
     worldVerts.forEach((worldVert) => {
@@ -181,6 +187,7 @@ export function parseSvgTriangles(svgText) {
     faceMesh.frustumCulled = false;
     faceMesh.renderOrder = raw.index;
     const chip = new THREE.Group();
+    chip.renderOrder = LAYER_ORDER.colored;
     chip.frustumCulled = false;
     chip.add(faceMesh);
     chip.position.copy(centroid3);
@@ -201,6 +208,7 @@ export function parseSvgTriangles(svgText) {
     whiteFaceMesh.frustumCulled = false;
     whiteFaceMesh.renderOrder = raw.index + 1000;
     const whiteChip = new THREE.Group();
+    whiteChip.renderOrder = LAYER_ORDER.white;
     whiteChip.frustumCulled = false;
     whiteChip.add(whiteFaceMesh);
     whiteChip.position.copy(centroid3);

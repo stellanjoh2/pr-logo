@@ -153,12 +153,27 @@ scene.background = new THREE.Color(params.background);
 const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 200);
 camera.position.set(0, 0, DEFAULT_FRONT_CAMERA_DISTANCE);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+// Post-processing only ever draws one fullscreen quad to the canvas, so canvas MSAA is
+// pure resolve cost; edges are handled by FXAA (and export-time MSAA/supersampling).
+const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Full Retina density puts the post stack over the 120 Hz frame budget.
+const VIEWPORT_MAX_PIXEL_RATIO = 1.5;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, VIEWPORT_MAX_PIXEL_RATIO));
 document.body.appendChild(renderer.domElement);
 
-const composer = new EffectComposer(renderer);
+// The renderer's `antialias` only covers the canvas; post-processing renders into these targets instead.
+// MSAA is export-only: on HiDPI viewports it costs too much framerate for little visible gain.
+const EXPORT_MSAA_SAMPLES = 4;
+// Offscreen exports render the post stack at 2× and downsample in the final pass, capped to bound GPU memory.
+const EXPORT_SUPERSAMPLE = 2;
+const MAX_SUPERSAMPLED_HEIGHT = 2160;
+const composer = new EffectComposer(
+  renderer,
+  new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }),
+);
+composer.setPixelRatio(renderer.getPixelRatio());
+composer.setSize(window.innerWidth, window.innerHeight);
 composer.addPass(new RenderPass(scene, camera));
 const BLOOM_THRESHOLD = 0.82;
 const bloomPass = new UnrealBloomPass(
@@ -174,8 +189,8 @@ aberrationPass.uniforms.aspectRatio.value =
 composer.addPass(aberrationPass);
 const fxaaPass = new ShaderPass(FXAAShader);
 fxaaPass.material.uniforms.resolution.value.set(
-  1 / Math.max(window.innerWidth, 1),
-  1 / Math.max(window.innerHeight, 1),
+  1 / Math.max(window.innerWidth * renderer.getPixelRatio(), 1),
+  1 / Math.max(window.innerHeight * renderer.getPixelRatio(), 1),
 );
 composer.addPass(fxaaPass);
 bloomPass.renderToScreen = false;
@@ -1790,7 +1805,7 @@ async function startRecording(loops, format = 'mp4', { height = RECORD_HEIGHT } 
   if (format === 'mov') {
     recordRenderRestore = { pixelRatio: renderer.getPixelRatio() };
     renderer.setPixelRatio(1);
-    applyRenderSize(width, height, false);
+    applyRenderSize(width, height, false, exportRenderOptions(height));
     steppedRecording = true;
     gsap.globalTimeline.pause();
     playReveal();
@@ -1961,16 +1976,39 @@ function updateAberrationPass() {
   syncPostProcessingOutputs();
 }
 
-function applyRenderSize(width, height, updateStyle = true) {
+function exportRenderOptions(height) {
+  return {
+    supersample: height * EXPORT_SUPERSAMPLE <= MAX_SUPERSAMPLED_HEIGHT ? EXPORT_SUPERSAMPLE : 1,
+    msaaSamples: EXPORT_MSAA_SAMPLES,
+  };
+}
+
+function setComposerMsaaSamples(samples) {
+  for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+    if (target.samples === samples) continue;
+    target.samples = samples;
+    target.dispose();
+  }
+}
+
+function applyRenderSize(
+  width,
+  height,
+  updateStyle = true,
+  { supersample = 1, msaaSamples = 0 } = {},
+) {
   camera.aspect = width / Math.max(height, 1);
   camera.updateProjectionMatrix();
   renderer.setSize(width, height, updateStyle);
+  setComposerMsaaSamples(msaaSamples);
+  const composerPixelRatio = renderer.getPixelRatio() * supersample;
+  composer.setPixelRatio(composerPixelRatio);
   composer.setSize(width, height);
   bloomPass.resolution.set(width, height);
   aberrationPass.uniforms.aspectRatio.value = height > 0 ? width / height : 1;
   fxaaPass.material.uniforms.resolution.value.set(
-    1 / Math.max(width, 1),
-    1 / Math.max(height, 1),
+    1 / Math.max(width * composerPixelRatio, 1),
+    1 / Math.max(height * composerPixelRatio, 1),
   );
   updateWireframeLineResolutions(triangles, width, height);
   // Line width is in render pixels; scale it so offscreen exports keep the on-screen proportions.
@@ -1999,7 +2037,7 @@ async function exportPngStill(scale = 1) {
 
   try {
     renderer.setPixelRatio(1);
-    applyRenderSize(exportWidth, exportHeight, false);
+    applyRenderSize(exportWidth, exportHeight, false, exportRenderOptions(exportHeight));
     renderFrame();
 
     const dataUrl = renderer.domElement.toDataURL('image/png');
