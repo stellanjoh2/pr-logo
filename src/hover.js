@@ -167,14 +167,22 @@ function hoverDirection() {
 }
 
 /**
+ * Stagger so the stack always widens in the travel direction and white stays foremost:
+ * hole sinks back layers further; lift raises the front layer furthest.
+ */
+function layerDepthScale(backness) {
+  return params.hoverMode === 'hole' ? backness : 4 - backness;
+}
+
+/**
  * Hover-driven layers: the front layers peel over the widest radius (white uses the wire
- * radius), and layers revealed further in move further so the stagger only widens.
+ * radius), and depth stagger keeps white in front of construction, wire and dots.
  */
 const HOVER_LAYERS = [
-  { key: 'white', radiusScale: () => params.wireRadiusScale, depthScale: 1 },
-  { key: 'colored', radiusScale: () => params.coloredRadiusScale, depthScale: 2 },
-  { key: 'wire', radiusScale: () => 1, depthScale: 3 },
-  { key: 'dots', radiusScale: () => params.dotRadiusScale, depthScale: 3 },
+  { key: 'white', radiusScale: () => params.wireRadiusScale, depthScale: () => layerDepthScale(1) },
+  { key: 'colored', radiusScale: () => params.coloredRadiusScale, depthScale: () => layerDepthScale(2) },
+  { key: 'wire', radiusScale: () => 1, depthScale: () => layerDepthScale(3) },
+  { key: 'dots', radiusScale: () => params.dotRadiusScale, depthScale: () => layerDepthScale(3) },
 ];
 
 const scene = new THREE.Scene();
@@ -552,8 +560,8 @@ function layerOpacity(tri, key, value) {
 function applyHoverIntensity(tri, { key, depthScale }, value) {
   const parts = getLayerParts(tri, key);
   const opacity = layerOpacity(tri, key, value);
-  // All layers of a triangle move by one shared dent, scaled so inner layers move further.
-  const offset = hoverDirection() * tri.hover.dent * params.hoverDepth * depthScale;
+  // Shared dent, scaled so the stack widens in the travel direction and white stays in front.
+  const offset = hoverDirection() * tri.hover.dent * params.hoverDepth * depthScale();
   parts.mesh.position.z = parts.home.z + offset;
 
   if (key === 'dots') {
