@@ -16,6 +16,8 @@ import {
   updateWireframeLineWidths,
   updateVertexDotSizes,
   applyLogoLayerDepth,
+  getWireGlowScale,
+  getWireEmissiveStrength,
   DEFAULT_WIREFRAME_COLOR,
   DEFAULT_CONSTRUCTION_COLOR,
   DEFAULT_SOLID_COLOR,
@@ -44,12 +46,12 @@ function downloadBlob(blob, filename) {
 }
 
 const DEFAULT_PARAMS = {
-  hoverMode: 'hole',
+  hoverMode: 'lift',
   hoverRadius: 0.055,
   coloredRadiusScale: 1.6,
   wireRadiusScale: 2.4,
   dotRadiusScale: 1.6,
-  hoverDepth: 0.95,
+  hoverDepth: 1.43,
   hoverSoftness: 0.1,
   hoverFadeIn: 0.08,
   hoverFadeOut: 0.6,
@@ -69,9 +71,10 @@ const DEFAULT_PARAMS = {
   layerColored: true,
   layerWhite: true,
   background: '#000000',
-  emissiveStrength: 0.4,
-  bloom: false,
-  bloomIntensity: 0,
+  emissiveStrength: 5,
+  solidBrightness: 0.7,
+  bloom: true,
+  bloomIntensity: 0.15,
   fxaa: true,
 };
 
@@ -111,6 +114,7 @@ const EMBED_NUMBER_KEYS = [
   'dotPixelSize',
   'wireframeLineWidth',
   'emissiveStrength',
+  'solidBrightness',
 ];
 
 const EMBED_COLOR_KEYS = [
@@ -442,10 +446,26 @@ function refreshVertexDotSizes() {
   });
 }
 
+/**
+ * Construction, wire and dots glow; the white solid layer sits below its base
+ * color so it never competes with the lit layers.
+ */
+function applyMutedLayers() {
+  const solidScale = THREE.MathUtils.clamp(params.solidBrightness, 0, 1);
+  const dotScale = getWireGlowScale(getWireEmissiveStrength(params.emissiveStrength));
+  triangles.forEach((tri) => {
+    tri.whiteFaceMesh.material.color.set(params.solidColor).multiplyScalar(solidScale);
+    tri.dotFaceMeshes?.forEach((mesh) => {
+      mesh.material.color.set(params.dotColor).multiplyScalar(dotScale);
+    });
+  });
+}
+
 function applyCurrentLayerAppearance() {
   if (triangles.length === 0) return;
   applyColorMode(triangles, params.colorMode, getLayerColorOptions());
   applyEmissiveStrength(triangles, params.emissiveStrength, getLayerColorOptions());
+  applyMutedLayers();
   applyWireframeLineWidths();
   applyLogoDepth();
   refreshVertexDotSizes();
@@ -1097,10 +1117,14 @@ function setupControls() {
     .on('change', () => applyBackground());
 
   lookFolder
-    .addBinding(params, 'emissiveStrength', { label: 'Emissive', min: 0, max: 3, step: 0.05 })
+    .addBinding(params, 'emissiveStrength', { label: 'Emissive', min: 0, max: 5, step: 0.05 })
     .on('change', () => {
       applyEmissiveStrength(triangles, params.emissiveStrength, getLayerColorOptions());
+      applyMutedLayers();
     });
+  lookFolder
+    .addBinding(params, 'solidBrightness', { label: 'Solid brightness', min: 0, max: 1, step: 0.01 })
+    .on('change', () => applyMutedLayers());
 
   lookFolder
     .addBinding(params, 'bloom', { label: 'Unreal bloom' })

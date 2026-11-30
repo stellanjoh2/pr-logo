@@ -583,9 +583,12 @@ export function applyWireEmissive(material, strength) {
   const base = material.userData.baseColor;
   if (!base) return;
 
-  // Glow may only brighten the wire — never dim it below its base color.
-  const scale = Math.min(1.6, Math.max(1, 0.5 + strength * 0.75));
-  material.color.copy(base).multiplyScalar(scale);
+  material.color.copy(base).multiplyScalar(getWireGlowScale(strength));
+}
+
+/** Glow may only brighten the wire — never dim it below its base color. */
+export function getWireGlowScale(strength) {
+  return Math.min(1.6, Math.max(1, 0.5 + strength * 0.75));
 }
 
 export function updateWireframeLineResolutions(triangles, width, height) {
