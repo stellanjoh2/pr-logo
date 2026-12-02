@@ -54,7 +54,7 @@ const DEFAULT_PARAMS = {
   wireRadiusScale: 2.4,
   dotRadiusScale: 1.6,
   hoverDepth: 1.43,
-  hoverSoftness: 0.1,
+  hoverSoftness: 0.45,
   hoverFadeIn: 0.08,
   hoverFadeOut: 0.6,
   hoverStyle: 'digital',
@@ -805,8 +805,8 @@ function updateHover(dt) {
           hit.y - tri.centroid.y * scale,
         );
         const radius = baseRadius * radiusScale() * scale;
-        if (hardPop) {
-          // One-frame on/off from a hard radius edge — no soft falloff, no fade.
+        if (hardPop || (params.hoverStyle === 'digital' && key !== 'dots')) {
+          // Hard radius edge. Hard style applies it instantly; digital still eases in/out.
           target = distance <= radius ? 1 : 0;
         } else if (key === 'dots') {
           // Dots grow on a full gradient toward the cursor so the size change stays readable.
@@ -814,10 +814,6 @@ function updateHover(dt) {
         } else {
           target = hoverFalloff(distance, radius);
         }
-      }
-      if (params.hoverStyle === 'digital' && key !== 'dots') {
-        // Snap the target; easing still carries brightness + Z back into place.
-        target = target >= DIGITAL_THRESHOLD ? 1 : 0;
       }
       tri.hover[key] = hardPop ? target : easeToward(tri.hover[key], target, dt);
     }
