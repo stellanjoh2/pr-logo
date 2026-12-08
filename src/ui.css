@@ -56,6 +56,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: #000;
   font-family: 'Geist Sans', system-ui, sans-serif;
   color: var(--pr-text);
@@ -176,7 +177,7 @@ html.is-transparent body {
   right: 0 !important;
   bottom: 0 !important;
   width: var(--pr-panel-width) !important;
-  max-width: min(var(--pr-panel-width), 100vw);
+  max-width: min(var(--pr-panel-width), 100%);
   height: 100vh !important;
   height: 100dvh !important;
   max-height: none !important;
@@ -195,6 +196,7 @@ html.is-transparent body {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   scrollbar-width: thin;
   scrollbar-color: var(--pr-accent) transparent;
 }
@@ -466,7 +468,27 @@ html.is-transparent body {
 
 @media (max-width: 720px) {
   :root {
-    --pr-panel-width: min(100vw, 100%);
+    --pr-panel-width: 100%;
     --tp-blade-value-width: 190px;
+  }
+
+  html,
+  body {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+
+  #ui-legend {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+    transform: none;
+    white-space: normal;
   }
 }
