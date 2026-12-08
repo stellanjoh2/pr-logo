@@ -62,8 +62,24 @@ body {
   color: var(--pr-text);
 }
 
+/* Fullscreen WebGL apps: pin the document so iOS can't rubber-band the page. */
+html.is-scroll-locked,
+html.is-scroll-locked body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
 canvas {
   display: block;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 #file-input {
@@ -470,17 +486,6 @@ html.is-transparent body {
   :root {
     --pr-panel-width: 100%;
     --tp-blade-value-width: 190px;
-  }
-
-  html,
-  body {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    max-width: 100%;
-    overflow: hidden;
-    overscroll-behavior: none;
-    touch-action: none;
   }
 
   #ui-legend {

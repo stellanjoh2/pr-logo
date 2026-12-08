@@ -34,8 +34,11 @@ import {
   ABERRATION_FALLOFF_MIN,
   ABERRATION_FALLOFF_MAX,
 } from './chromaticAberration.js';
-import { mountPageNav, consumeUiOpenFlag } from './pageNav.js';
+import { mountPageNav, consumeUiOpenFlag, lockPageScroll } from './pageNav.js';
 import { createActionRow, markPrimary, confirmReset } from './paneChrome.js';
+
+lockPageScroll();
+
 const DEFAULT_SVG = defaultSvg;
 
 function downloadBlob(blob, filename) {
@@ -232,6 +235,7 @@ const orbitControls = new OrbitControls(camera, renderer.domElement);
 orbitControls.enableDamping = true;
 orbitControls.dampingFactor = 0.08;
 orbitControls.zoomSpeed = 0.6;
+orbitControls.enablePan = false;
 orbitControls.enabled = params.cameraMode === 'free';
 orbitControls.addEventListener('change', () => {
   if (params.cameraMode === 'free') refreshVertexDotSizes();

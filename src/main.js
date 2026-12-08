@@ -67,8 +67,10 @@ import {
   ABERRATION_FALLOFF_MIN,
   ABERRATION_FALLOFF_MAX,
 } from './chromaticAberration.js';
-import { mountPageNav, consumeUiOpenFlag } from './pageNav.js';
+import { mountPageNav, consumeUiOpenFlag, lockPageScroll } from './pageNav.js';
 import { createActionRow, markPrimary, confirmReset } from './paneChrome.js';
+
+lockPageScroll();
 
 // Swap SVG source here, or use the file picker in the control panel.
 const DEFAULT_SVG = defaultSvg;
@@ -201,6 +203,7 @@ applyChromaticAberrationToPass(aberrationPass, params.aberration);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+controls.enablePan = false;
 syncOrbitControlsForCameraMode();
 
 const ambient = new THREE.AmbientLight(0xffffff, 0.35);
