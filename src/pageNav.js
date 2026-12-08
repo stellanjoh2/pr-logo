@@ -6,14 +6,18 @@ const SCROLLABLE_UI =
 /** Kill document rubber-banding on mobile; keep vertical scroll inside the panel. */
 export function lockPageScroll() {
   document.documentElement.classList.add('is-scroll-locked');
-  document.addEventListener(
-    'touchmove',
-    (event) => {
-      if (event.target instanceof Element && event.target.closest(SCROLLABLE_UI)) return;
-      event.preventDefault();
-    },
-    { passive: false },
-  );
+
+  const allowScroll = (target) =>
+    target instanceof Element && !!target.closest(SCROLLABLE_UI);
+
+  const blockPageGesture = (event) => {
+    if (allowScroll(event.target)) return;
+    event.preventDefault();
+  };
+
+  // capture + non-passive is what actually stops iOS from shifting the page
+  document.addEventListener('touchmove', blockPageGesture, { passive: false, capture: true });
+  document.addEventListener('wheel', blockPageGesture, { passive: false, capture: true });
 }
 
 /** Moves the page tabs into the panel; switching pages keeps the panel open on arrival. */

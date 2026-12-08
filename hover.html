@@ -28,6 +28,7 @@
     <link rel="stylesheet" href="/src/ui.css" />
     <script>
       (() => {
+        document.documentElement.classList.add('is-scroll-locked');
         const q = new URLSearchParams(location.search);
         const flag = (name) => {
           const value = q.get(name);
