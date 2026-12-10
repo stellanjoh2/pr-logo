@@ -342,6 +342,7 @@ const brightnessPass = new ShaderPass({
   uniforms: {
     tDiffuse: { value: null },
     brightness: { value: 1 },
+    backgroundColor: { value: new THREE.Color(0x000000) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -353,10 +354,13 @@ const brightnessPass = new ShaderPass({
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform float brightness;
+    uniform vec3 backgroundColor;
     varying vec2 vUv;
+    // Scales relative to the background so embedders get exactly the background they asked for.
     void main() {
       vec4 texel = texture2D(tDiffuse, vUv);
-      gl_FragColor = vec4(texel.rgb * brightness, texel.a);
+      vec3 rgb = backgroundColor + (texel.rgb - backgroundColor) * brightness;
+      gl_FragColor = vec4(max(rgb, vec3(0.0)), texel.a);
     }
   `,
 });
@@ -1000,6 +1004,8 @@ function syncPostProcessingOutputs() {
   fxaaPass.enabled = fxaaOn;
   brightnessPass.enabled = sceneBrightnessActive();
   brightnessPass.uniforms.brightness.value = params.sceneBrightness;
+  if (transparentMode) brightnessPass.uniforms.backgroundColor.value.setRGB(0, 0, 0);
+  else brightnessPass.uniforms.backgroundColor.value.copy(resolveBackgroundColor());
   brightnessPass.renderToScreen = false;
 
   // Earlier passes feed the chain; OutputPass owns the screen so linear → sRGB
@@ -1378,7 +1384,10 @@ function setupControls() {
 
   lookFolder
     .addBinding(params, 'background', { label: 'Background', ...COLOR_BINDING_OPTS })
-    .on('change', () => applyBackground());
+    .on('change', () => {
+      applyBackground();
+      syncPostProcessingOutputs();
+    });
 
   lookFolder
     .addBinding(params, 'emissiveStrength', { label: 'Emissive', min: 0, max: 5, step: 0.05 })
